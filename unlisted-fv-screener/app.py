@@ -22,14 +22,16 @@ from fvscreen import guideline as g
 from fvscreen.calibration import Scenario, calibrate_return, fair_value, shares_at_exit
 from fvscreen.dart import (
     REPORT_CODES, DartClient, DartError, build_name_index, build_url, normalize_name, parse_corp_codes,
-    parse_pasted, search_corps,
+    guess_unit, parse_pasted, search_corps,
 )
 from fvscreen.report import build_memo
 from fvscreen.screening import EXCLUDED, Context, Mark, Status, assess_all, from_dart_row, parse_date
 
 DATA_DIR = Path(__file__).parent / "data"
 DEMO = DATA_DIR / "demo.json"
-UNITS = {"백만원": 1_000_000, "천원": 1_000, "원": 1}
+UNITS = {"자동 판단": None, "백만원": 1_000_000, "천원": 1_000, "원": 1}
+# 실무에서 흔히 쓰는 벤치마크와 비율의 출발점(회사 상황에 맞게 조정)
+MATERIALITY_BENCHMARKS = {"법인세비용차감전순이익": 5.0, "매출액": 0.5, "자산총계": 0.5}
 MODE_DEMO, MODE_PASTE, MODE_AUTO = "데모 데이터", "DART 결과 붙여넣기", "자동 조회 (국내에서 실행할 때)"
 STATUS_ICON = {
     Status.COST_CANDIDATE: "🟢",
@@ -82,6 +84,17 @@ def load_founded(api_key: str, corp_code: str) -> str:
         return ""
 
 
+def resolve_unit(rows) -> int:
+    if UNITS[unit_name] is not None:
+        return UNITS[unit_name]
+    guessed = guess_unit(rows)
+    if guessed:
+        st.caption(f"💡 금액 단위를 **{guessed}**로 판단했습니다(금액이 백만 원 단위로 반올림된 원 단위 숫자). 틀리면 왼쪽에서 바꾸세요.")
+        return UNITS[guessed]
+    st.caption("💡 금액 단위를 자동으로 판단하지 못해 **백만원**으로 봤습니다. 사업보고서 원문의 단위와 다르면 왼쪽에서 바꾸세요.")
+    return UNITS["백만원"]
+
+
 def pick_company(corps):
     """상장사 검색 → 선택. 회사 목록이 없으면 고유번호를 직접 받는다."""
     if corps is None:
@@ -93,7 +106,7 @@ def pick_company(corps):
         if len(code.strip()) != 8:
             st.stop()
         return code.strip(), ""
-    query = st.text_input("상장사 이름", placeholder="예: 카카오, 네이버, 셀트리온")
+    query = st.text_input("상장사 이름", placeholder="예: 삼성전자, 카카오, NAVER(네이버)")
     matches = search_corps(corps, query) if query else []
     if not matches:
         if query:
@@ -114,9 +127,26 @@ with st.sidebar:
     report_name = st.selectbox("보고서", list(REPORT_CODES), disabled=mode == MODE_DEMO)
     unit_name = st.selectbox(
         "공시 금액 단위", list(UNITS), index=0, disabled=mode == MODE_DEMO,
-        help="타법인 출자현황 표의 금액 단위는 회사마다 다릅니다. 사업보고서 원문의 단위를 확인해 맞춰 주세요.",
+        help="타법인 출자현황 표의 금액 단위는 회사마다 다릅니다. '자동 판단'은 금액이 원 단위인지 추정하고, 판단이 어려우면 백만원으로 봅니다. 틀리면 사업보고서 원문을 보고 직접 고르세요.",
     )
-    materiality_eok = st.number_input("중요성 기준(억 원, 0이면 사용 안 함)", 0.0, 100000.0, 0.0, step=1.0)
+    materiality = materiality_basis = None
+    if st.checkbox("중요성 기준 적용", help="가이드라인: 투자금액이 재무제표 작성의 중요성 기준에 미달하면 원가를 공정가치로 볼 수 있음. "
+                   "투자회사(상장사)가 재무제표 작성에 쓰는 중요성 금액을 넣으세요."):
+        how = st.radio("정하는 방법", ["벤치마크 × 비율", "금액 직접 입력"], horizontal=True)
+        if how == "벤치마크 × 비율":
+            bench = st.selectbox("벤치마크", list(MATERIALITY_BENCHMARKS))
+            base = st.number_input(f"투자회사 {bench}(억 원)", 0.0, 10_000_000.0, 0.0, step=100.0,
+                                   help="사업보고서 재무제표의 금액. 손실이면 다른 벤치마크를 쓰세요.")
+            rate = st.number_input("비율(%)", 0.1, 10.0, MATERIALITY_BENCHMARKS[bench], step=0.1)
+            if base > 0:
+                materiality = base * 1e8 * rate / 100
+                materiality_basis = f"{bench} {base:,.0f}억 원 × {rate}%"
+        else:
+            amount = st.number_input("중요성 금액(억 원)", 0.0, 1_000_000.0, 0.0, step=10.0)
+            if amount > 0:
+                materiality, materiality_basis = amount * 1e8, "직접 입력"
+        if materiality:
+            st.caption(f"→ 중요성 기준 **{materiality / 1e8:,.1f}억 원** ({materiality_basis})")
     viewer_key = ""
     if mode == MODE_PASTE:
         viewer_key = st.text_input(
@@ -157,20 +187,32 @@ elif mode == MODE_PASTE:
     if not viewer_key:
         st.caption("왼쪽에 API 키를 넣지 않았다면, 열린 주소의 `YOUR_API_KEY` 부분을 내 키로 바꿔서 다시 여세요.")
     st.markdown("**② 열린 화면 전체를 복사(Ctrl+A → Ctrl+C)해서 붙여 넣거나, 저장한 파일을 올려 주세요.**")
-    c_paste, c_file = st.columns(2)
-    pasted = c_paste.text_area("붙여넣기", height=120, placeholder='{"status":"000","message":"정상","list":[...]}')
-    uploaded = c_file.file_uploader("또는 파일 올리기 (.json)", type=["json", "txt"])
-    raw = uploaded.getvalue().decode("utf-8-sig") if uploaded else pasted
-    if not raw.strip():
+    paste_key = (corp_code, int(year), report_code)
+    with st.form("paste_form"):
+        c_paste, c_file = st.columns(2)
+        pasted = c_paste.text_area("붙여넣기", height=120, placeholder='{"status":"000","message":"정상","list":[...]}')
+        uploaded = c_file.file_uploader("또는 파일 올리기 (.json)", type=["json", "txt"])
+        submitted = st.form_submit_button("판정하기", type="primary")
+    if submitted:
+        raw = uploaded.getvalue().decode("utf-8-sig") if uploaded else pasted
+        try:
+            parsed = parse_pasted(raw)
+        except DartError as e:
+            st.warning(str(e))
+            st.stop()
+        if not parsed:
+            st.warning("붙여 넣은 내용이 없습니다.")
+            st.stop()
+        st.session_state["paste"] = {"key": paste_key, "rows": parsed}
+        st.session_state["founded"] = {}
+    saved = st.session_state.get("paste")
+    if not saved or saved["key"] != paste_key:
+        st.info("결과를 붙여 넣고 **판정하기**를 누르세요.")
         st.stop()
-    try:
-        rows = parse_pasted(raw)
-    except DartError as e:
-        st.warning(str(e))
-        st.stop()
+    rows = saved["rows"]
 
     investor = investor or str(rows[0].get("corp_name") or corp_code) if rows else investor
-    unit = UNITS[unit_name]
+    unit = resolve_unit(rows)
     measurement_date = (parse_date(rows[0].get("stlm_dt")) if rows else None) or date(int(year), 12, 31)
 
     if corps is not None:
@@ -190,20 +232,23 @@ elif mode == MODE_PASTE:
                 if len(index.get(normalize_name(n), [])) == 1 else None
                 for n in names
             ],
-            "설립일": [None] * len(names),
+            "설립일": [st.session_state.get("founded", {}).get(normalize_name(n)) for n in names],
         })
         st.caption("DART에 등록된 회사는 링크를 열면 `est_dt`(설립일)가 나옵니다. 링크가 없으면 회사 홈페이지 등에서 확인하세요.")
-        edited = st.data_editor(
-            table, hide_index=True, use_container_width=True, disabled=["피투자회사", "설립일 확인 링크"],
-            column_config={
-                "설립일 확인 링크": st.column_config.LinkColumn(display_text="열기 ↗"),
-                "설립일": st.column_config.DateColumn(format="YYYY-MM-DD"),
-            },
-        )
-        for _, r in edited.iterrows():
-            d = parse_date(r["설립일"]) if pd.notna(r["설립일"]) else None
-            if d:
-                founded[normalize_name(r["피투자회사"])] = d
+        with st.form("founded_form"):
+            edited = st.data_editor(
+                table, hide_index=True, use_container_width=True, disabled=["피투자회사", "설립일 확인 링크"],
+                column_config={
+                    "설립일 확인 링크": st.column_config.LinkColumn(display_text="열기 ↗"),
+                    "설립일": st.column_config.DateColumn(format="YYYY-MM-DD"),
+                },
+            )
+            if st.form_submit_button("설립일 반영"):
+                st.session_state["founded"] = {
+                    normalize_name(r["피투자회사"]): parse_date(r["설립일"])
+                    for _, r in edited.iterrows() if pd.notna(r["설립일"]) and parse_date(r["설립일"])
+                }
+    founded.update(st.session_state.get("founded", {}))
 
 else:  # MODE_AUTO
     try:
@@ -215,12 +260,12 @@ else:  # MODE_AUTO
         st.error(f"DART 회사 목록을 불러오지 못했습니다({type(e).__name__}).")
         st.stop()
     corp_code, investor = pick_company(corps)
-    unit = UNITS[unit_name]
     try:
         rows = load_investments(secret_key, corp_code, int(year), report_code)
     except DartError as e:
         st.warning(f"{investor} {year}년 {report_name}: {e}")
         st.stop()
+    unit = resolve_unit(rows)
     measurement_date = (parse_date(rows[0].get("stlm_dt")) if rows else None) or date(int(year), 12, 31)
     index = build_name_index(corps)
     listed_names = {k for k, cs in index.items() if any(c.is_listed for c in cs)}
@@ -237,7 +282,7 @@ ctx = Context(
     measurement_date=measurement_date,
     listed_names=listed_names,
     founded_dates=founded,
-    materiality=materiality_eok * 1e8 if materiality_eok > 0 else None,
+    materiality=materiality,
 )
 results = assess_all([from_dart_row(r, unit) for r in rows], ctx, normalize_name)
 
@@ -348,7 +393,7 @@ notes = st.text_area("가치변동 여부를 확인한 방법과 판단 근거",
 outlook = st.text_input("향후 1년 전망", placeholder="예: 2026년 상반기 시리즈B 유치 예정, 마일스톤 일정 정상")
 unavailable = st.text_input("피투자회사로부터 얻지 못한 정보와 이유", placeholder="예: 소수지분이라 분기 재무제표를 받지 못함")
 
-memo = build_memo(a, investor, measurement_date, situations, notes, unavailable, outlook, calibration)
+memo = build_memo(a, investor, measurement_date, situations, notes, unavailable, outlook, calibration, materiality_basis)
 st.download_button("📄 판단 메모 다운로드 (.md)", memo.encode("utf-8"), file_name=f"FV메모_{inv.name}.md", mime="text/markdown")
 with st.expander("메모 미리보기"):
     st.markdown(memo)
