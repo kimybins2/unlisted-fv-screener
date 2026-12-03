@@ -53,10 +53,12 @@ class Corp:
 
 # ---- 응답 해석 (순수 함수) -------------------------------------------------------
 
-def parse_corp_codes(zip_bytes: bytes) -> list[Corp]:
-    with zipfile.ZipFile(io.BytesIO(zip_bytes)) as z:
-        xml_bytes = z.read(z.namelist()[0])
-    root = ET.fromstring(xml_bytes)
+def parse_corp_codes(data: bytes) -> list[Corp]:
+    """고유번호 파일을 읽는다. 브라우저로 받은 zip이든 압축을 푼 XML이든 모두 받는다."""
+    if data.startswith(b"PK"):
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            data = z.read(z.namelist()[0])
+    root = ET.fromstring(data)
     return [
         Corp(
             corp_code=(el.findtext("corp_code") or "").strip(),
@@ -70,7 +72,7 @@ def parse_corp_codes(zip_bytes: bytes) -> list[Corp]:
 def check_status(payload: dict) -> dict:
     status = str(payload.get("status", ""))
     if status != "000":
-        raise DartError(status, payload.get("message"))
+        raise DartError(status, None if status in STATUS_MESSAGES else payload.get("message"))
     return payload
 
 
@@ -80,6 +82,33 @@ _CORP_SUFFIX = re.compile(r"\(주\)|㈜|주식회사|\(유\)|유한회사|\s|[.,
 def normalize_name(name: str) -> str:
     """'주식회사 가나다', '(주)가나다', '가나다㈜'를 같은 이름으로 본다."""
     return _CORP_SUFFIX.sub("", name or "").lower()
+
+
+def build_url(path: str, api_key: str, **params) -> str:
+    """브라우저로 열 OpenDART 주소. 키가 없으면 자리 표시만 넣는다."""
+    from urllib.parse import urlencode
+
+    query = urlencode({"crtfc_key": api_key or "YOUR_API_KEY", **params})
+    return f"{BASE}/{path}?{query}"
+
+
+def parse_pasted(text: str) -> list[dict]:
+    """브라우저에서 복사해 붙여 넣은 OpenDART JSON 응답을 읽는다."""
+    import json
+
+    text = (text or "").strip()
+    if not text:
+        return []
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0:
+        raise DartError("parse", "붙여 넣은 내용에서 JSON을 찾지 못했습니다. 브라우저 화면 전체를 복사했는지 확인하세요.")
+    try:
+        if end < start:
+            raise json.JSONDecodeError("unterminated", text, start)
+        payload = json.loads(text[start:end + 1])
+    except json.JSONDecodeError:
+        raise DartError("parse", "JSON 형식이 올바르지 않습니다. 일부만 복사됐을 수 있습니다.") from None
+    return check_status(payload).get("list", [])
 
 
 def search_corps(corps: list[Corp], query: str, listed_only: bool = True, limit: int = 20) -> list[Corp]:
