@@ -102,7 +102,7 @@ def build_name_index(corps: list[Corp]) -> dict[str, list[Corp]]:
 # ---- 네트워크 호출 -------------------------------------------------------------
 
 class DartClient:
-    def __init__(self, api_key: str, session: requests.Session | None = None, timeout: float = 20):
+    def __init__(self, api_key: str, session: requests.Session | None = None, timeout: tuple = (10, 30)):
         if not api_key:
             raise ValueError("OpenDART API 키가 없습니다.")
         self.api_key = api_key
@@ -110,8 +110,16 @@ class DartClient:
         self.timeout = timeout
 
     def _get(self, path: str, **params) -> requests.Response:
-        resp = self.session.get(f"{BASE}/{path}", params={"crtfc_key": self.api_key, **params}, timeout=self.timeout)
-        resp.raise_for_status()
+        # requests의 오류 메시지에는 API 키가 든 URL이 그대로 들어가므로, 화면에 보일 메시지를 새로 만든다.
+        try:
+            resp = self.session.get(f"{BASE}/{path}", params={"crtfc_key": self.api_key, **params}, timeout=self.timeout)
+            resp.raise_for_status()
+        except requests.Timeout:
+            raise DartError("timeout", "OpenDART 서버에 연결하지 못했습니다(시간 초과). 해외 서버에서는 접속이 막힐 수 있습니다.") from None
+        except requests.HTTPError as e:
+            raise DartError("http", f"OpenDART가 HTTP {e.response.status_code} 오류를 돌려줬습니다.") from None
+        except requests.RequestException as e:
+            raise DartError("network", f"OpenDART 연결 오류({type(e).__name__})가 발생했습니다.") from None
         return resp
 
     def corp_codes(self) -> list[Corp]:
