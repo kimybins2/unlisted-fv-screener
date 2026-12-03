@@ -1,6 +1,12 @@
 """비상장주식 공정가치 스크리너 - Streamlit 앱.
 
 실행: streamlit run app.py
+
+데이터를 가져오는 방법은 세 가지다.
+- 데모: 가상 회사 예시 데이터
+- 붙여넣기: 앱이 만든 OpenDART 주소를 내 브라우저로 열고, 결과를 복사해 붙여 넣는다.
+  해외 서버(Streamlit Community Cloud 등)에서는 OpenDART 접속이 막히기 때문에 쓰는 방식이다.
+- 자동 조회: 국내에서 실행할 때 서버가 직접 OpenDART를 호출한다.
 """
 
 from __future__ import annotations
@@ -14,12 +20,17 @@ import streamlit as st
 
 from fvscreen import guideline as g
 from fvscreen.calibration import Scenario, calibrate_return, fair_value, shares_at_exit
-from fvscreen.dart import REPORT_CODES, DartClient, DartError, build_name_index, normalize_name, search_corps
+from fvscreen.dart import (
+    REPORT_CODES, DartClient, DartError, build_name_index, build_url, normalize_name, parse_corp_codes,
+    parse_pasted, search_corps,
+)
 from fvscreen.report import build_memo
 from fvscreen.screening import EXCLUDED, Context, Mark, Status, assess_all, from_dart_row, parse_date
 
-DEMO = Path(__file__).parent / "data" / "demo.json"
+DATA_DIR = Path(__file__).parent / "data"
+DEMO = DATA_DIR / "demo.json"
 UNITS = {"백만원": 1_000_000, "천원": 1_000, "원": 1}
+MODE_DEMO, MODE_PASTE, MODE_AUTO = "데모 데이터", "DART 결과 붙여넣기", "자동 조회 (국내에서 실행할 때)"
 STATUS_ICON = {
     Status.COST_CANDIDATE: "🟢",
     Status.FV_REVIEW: "🟠",
@@ -44,6 +55,15 @@ def get_api_key() -> str:
         return ""
 
 
+@st.cache_data(show_spinner="회사 목록 파일을 읽는 중...")
+def load_local_corps():
+    """data/ 폴더에 올려 둔 OpenDART 고유번호 파일(corpCode.zip 또는 CORPCODE.xml)을 읽는다."""
+    for f in sorted(DATA_DIR.iterdir()):
+        if f.name.lower().startswith("corpcode") and f.suffix.lower() in {".zip", ".xml"}:
+            return parse_corp_codes(f.read_bytes())
+    return None
+
+
 @st.cache_data(ttl=60 * 60 * 24, show_spinner="DART 회사 목록을 불러오는 중...")
 def load_corps(api_key: str):
     return DartClient(api_key).corp_codes()
@@ -62,20 +82,47 @@ def load_founded(api_key: str, corp_code: str) -> str:
         return ""
 
 
+def pick_company(corps):
+    """상장사 검색 → 선택. 회사 목록이 없으면 고유번호를 직접 받는다."""
+    if corps is None:
+        st.warning(
+            "회사 목록 파일이 없어 이름으로 검색할 수 없습니다. README의 '회사 목록 파일 올리기'를 따라 "
+            "`data/corpCode.zip`을 올려 두면 이름 검색과 상장 여부 확인이 됩니다."
+        )
+        code = st.text_input("고유번호(8자리)", max_chars=8)
+        if len(code.strip()) != 8:
+            st.stop()
+        return code.strip(), ""
+    query = st.text_input("상장사 이름", placeholder="예: 카카오, 네이버, 셀트리온")
+    matches = search_corps(corps, query) if query else []
+    if not matches:
+        if query:
+            st.warning("일치하는 상장사가 없습니다.")
+        st.stop()
+    corp = st.selectbox("회사 선택", matches, format_func=lambda c: f"{c.corp_name} ({c.stock_code})")
+    return corp.corp_code, corp.corp_name
+
+
 # ---- 사이드바 ------------------------------------------------------------------
-api_key = get_api_key()
+secret_key = get_api_key()
+modes = [MODE_DEMO, MODE_PASTE] + ([MODE_AUTO] if secret_key else [])
 with st.sidebar:
     st.header("설정")
-    use_demo = st.toggle("데모 데이터로 보기", value=not api_key, disabled=not api_key)
-    if not api_key:
-        st.caption("OpenDART API 키가 설정되지 않아 데모 데이터만 볼 수 있습니다.")
-    year = st.number_input("사업연도", 2015, date.today().year, date.today().year - 1, disabled=use_demo)
-    report_name = st.selectbox("보고서", list(REPORT_CODES), disabled=use_demo)
+    has_corp_file = any(f.name.lower().startswith("corpcode") for f in DATA_DIR.iterdir())
+    mode = st.radio("데이터", modes, index=1 if has_corp_file else 0)
+    year = st.number_input("사업연도", 2015, date.today().year, date.today().year - 1, disabled=mode == MODE_DEMO)
+    report_name = st.selectbox("보고서", list(REPORT_CODES), disabled=mode == MODE_DEMO)
     unit_name = st.selectbox(
-        "공시 금액 단위", list(UNITS), index=0,
+        "공시 금액 단위", list(UNITS), index=0, disabled=mode == MODE_DEMO,
         help="타법인 출자현황 표의 금액 단위는 회사마다 다릅니다. 사업보고서 원문의 단위를 확인해 맞춰 주세요.",
     )
     materiality_eok = st.number_input("중요성 기준(억 원, 0이면 사용 안 함)", 0.0, 100000.0, 0.0, step=1.0)
+    viewer_key = ""
+    if mode == MODE_PASTE:
+        viewer_key = st.text_input(
+            "내 OpenDART API 키 (선택)", type="password",
+            help="입력하면 아래 링크에 키가 들어가 바로 열 수 있습니다. 저장되지 않고 링크를 만드는 데만 씁니다.",
+        )
     st.divider()
     st.caption(
         "판정 기준: 금융위원회 「비상장주식에 대한 공정가치 평가 관련 가이드라인」(2020.1.). "
@@ -88,8 +135,9 @@ st.caption("상장사가 보유한 비상장주식을 금융위 가이드라인 
 # ---- 데이터 불러오기 ------------------------------------------------------------
 listed_names: set[str] = set()
 founded: dict[str, date] = {}
+report_code = REPORT_CODES[report_name]
 
-if use_demo:
+if mode == MODE_DEMO:
     demo = json.loads(DEMO.read_text(encoding="utf-8"))
     investor = demo["investor"]
     rows = demo["list"]
@@ -97,36 +145,83 @@ if use_demo:
     measurement_date = parse_date(demo["measurement_date"])
     listed_names = {normalize_name(n) for n in demo["listed"]}
     founded = {normalize_name(k): parse_date(v) for k, v in demo["founded"].items()}
-    st.info(f"**{investor}**의 예시 데이터입니다. 왼쪽에서 데모를 끄면 실제 상장사를 검색할 수 있습니다.")
-else:
+    st.info(f"**{investor}**의 예시 데이터입니다. 왼쪽에서 'DART 결과 붙여넣기'를 고르면 실제 상장사로 해 볼 수 있습니다.")
+
+elif mode == MODE_PASTE:
+    corps = load_local_corps()
+    corp_code, investor = pick_company(corps)
+
+    url = build_url("otrCprInvstmntSttus.json", viewer_key, corp_code=corp_code, bsns_year=int(year), reprt_code=report_code)
+    st.markdown("**① 아래 링크를 열어 주세요.** 내 브라우저(국내)에서 OpenDART에 직접 접속합니다.")
+    st.link_button("OpenDART에서 타법인 출자현황 열기 ↗", url)
+    if not viewer_key:
+        st.caption("왼쪽에 API 키를 넣지 않았다면, 열린 주소의 `YOUR_API_KEY` 부분을 내 키로 바꿔서 다시 여세요.")
+    st.markdown("**② 열린 화면 전체를 복사(Ctrl+A → Ctrl+C)해서 붙여 넣거나, 저장한 파일을 올려 주세요.**")
+    c_paste, c_file = st.columns(2)
+    pasted = c_paste.text_area("붙여넣기", height=120, placeholder='{"status":"000","message":"정상","list":[...]}')
+    uploaded = c_file.file_uploader("또는 파일 올리기 (.json)", type=["json", "txt"])
+    raw = uploaded.getvalue().decode("utf-8-sig") if uploaded else pasted
+    if not raw.strip():
+        st.stop()
     try:
-        corps = load_corps(api_key)
+        rows = parse_pasted(raw)
     except DartError as e:
-        st.error(f"DART 회사 목록을 불러오지 못했습니다: {e}")
+        st.warning(str(e))
+        st.stop()
+
+    investor = investor or str(rows[0].get("corp_name") or corp_code) if rows else investor
+    unit = UNITS[unit_name]
+    measurement_date = (parse_date(rows[0].get("stlm_dt")) if rows else None) or date(int(year), 12, 31)
+
+    if corps is not None:
+        index = build_name_index(corps)
+        listed_names = {k for k, cs in index.items() if any(c.is_listed for c in cs)}
+    else:
+        index = {}
+
+    # 설립일: 공시에 없으니 피투자회사별 확인 링크를 주고 직접 입력받는다.
+    with st.expander("③ (선택) 피투자회사 설립일 입력하기 — 입력하면 '설립 5년' 기준도 판정합니다"):
+        names = [str(r.get("inv_prm") or "").strip() for r in rows]
+        names = [n for n in names if n and n not in {"합계", "합 계", "계"} and normalize_name(n) not in listed_names]
+        table = pd.DataFrame({
+            "피투자회사": names,
+            "설립일 확인 링크": [
+                build_url("company.json", viewer_key, corp_code=index[normalize_name(n)][0].corp_code)
+                if len(index.get(normalize_name(n), [])) == 1 else None
+                for n in names
+            ],
+            "설립일": [None] * len(names),
+        })
+        st.caption("DART에 등록된 회사는 링크를 열면 `est_dt`(설립일)가 나옵니다. 링크가 없으면 회사 홈페이지 등에서 확인하세요.")
+        edited = st.data_editor(
+            table, hide_index=True, use_container_width=True, disabled=["피투자회사", "설립일 확인 링크"],
+            column_config={
+                "설립일 확인 링크": st.column_config.LinkColumn(display_text="열기 ↗"),
+                "설립일": st.column_config.DateColumn(format="YYYY-MM-DD"),
+            },
+        )
+        for _, r in edited.iterrows():
+            d = parse_date(r["설립일"]) if pd.notna(r["설립일"]) else None
+            if d:
+                founded[normalize_name(r["피투자회사"])] = d
+
+else:  # MODE_AUTO
+    try:
+        corps = load_corps(secret_key)
+    except DartError as e:
+        st.error(f"DART 회사 목록을 불러오지 못했습니다: {e} 해외 서버라면 'DART 결과 붙여넣기'를 쓰세요.")
         st.stop()
     except Exception as e:  # noqa: BLE001  메시지에 키가 섞일 수 있어 종류만 보여 준다
         st.error(f"DART 회사 목록을 불러오지 못했습니다({type(e).__name__}).")
         st.stop()
-
-    query = st.text_input("상장사 이름", placeholder="예: 카카오, 네이버, 셀트리온")
-    matches = search_corps(corps, query) if query else []
-    if not matches:
-        if query:
-            st.warning("일치하는 상장사가 없습니다.")
-        st.stop()
-    corp = st.selectbox("회사 선택", matches, format_func=lambda c: f"{c.corp_name} ({c.stock_code})")
-    investor = corp.corp_name
+    corp_code, investor = pick_company(corps)
     unit = UNITS[unit_name]
-
     try:
-        rows = load_investments(api_key, corp.corp_code, int(year), REPORT_CODES[report_name])
+        rows = load_investments(secret_key, corp_code, int(year), report_code)
     except DartError as e:
         st.warning(f"{investor} {year}년 {report_name}: {e}")
         st.stop()
-
-    measurement_date = parse_date(rows[0].get("stlm_dt")) if rows else None
-    measurement_date = measurement_date or date(int(year), 12, 31)
-
+    measurement_date = (parse_date(rows[0].get("stlm_dt")) if rows else None) or date(int(year), 12, 31)
     index = build_name_index(corps)
     listed_names = {k for k, cs in index.items() if any(c.is_listed for c in cs)}
     with st.spinner("피투자회사 설립일을 찾는 중..."):
@@ -134,12 +229,9 @@ else:
             key = normalize_name(str(r.get("inv_prm") or ""))
             cands = index.get(key, [])
             if len(cands) == 1 and key not in listed_names:  # 동명 회사가 여럿이면 찾지 않음
-                d = parse_date(load_founded(api_key, cands[0].corp_code))
+                d = parse_date(load_founded(secret_key, cands[0].corp_code))
                 if d:
                     founded[key] = d
-
-if use_demo:
-    unit = demo["unit"]
 
 ctx = Context(
     measurement_date=measurement_date,
