@@ -101,8 +101,11 @@ if use_demo:
 else:
     try:
         corps = load_corps(api_key)
-    except (DartError, Exception) as e:  # noqa: BLE001
+    except DartError as e:
         st.error(f"DART 회사 목록을 불러오지 못했습니다: {e}")
+        st.stop()
+    except Exception as e:  # noqa: BLE001  메시지에 키가 섞일 수 있어 종류만 보여 준다
+        st.error(f"DART 회사 목록을 불러오지 못했습니다({type(e).__name__}).")
         st.stop()
 
     query = st.text_input("상장사 이름", placeholder="예: 카카오, 네이버, 셀트리온")
