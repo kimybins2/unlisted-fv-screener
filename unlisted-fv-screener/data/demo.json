@@ -1,0 +1,134 @@
+{
+ "investor": "가상전자(주) (데모용 가상 회사)",
+ "year": 2025,
+ "unit": 1000000,
+ "measurement_date": "2025-12-31",
+ "listed": [
+  "가상반도체(주)"
+ ],
+ "founded": {
+  "(주)에이아이랩": "2021-03-02",
+  "그린배터리(주)": "2015-09-01",
+  "바이오넥스트(주)": "2019-04-15",
+  "로보틱스랩(주)": "2018-06-20"
+ },
+ "list": [
+  {
+   "inv_prm": "(주)에이아이랩",
+   "invstmnt_purps": "단순투자",
+   "frst_acqs_de": "2024.06.10",
+   "frst_acqs_amount": "3,000",
+   "trmend_blce_qy": "150,000",
+   "trmend_blce_qota_rt": "8.50",
+   "trmend_blce_acntbk_amount": "3,000",
+   "incrs_dcrs_evl_lstmn": "-",
+   "recent_bsns_year_fnnr_sttus_tot_assets": "6,500",
+   "recent_bsns_year_fnnr_sttus_thstrm_ntpf": "-1,200",
+   "stlm_dt": "2025-12-31"
+  },
+  {
+   "inv_prm": "그린배터리(주)",
+   "invstmnt_purps": "단순투자",
+   "frst_acqs_de": "2019.05.20",
+   "frst_acqs_amount": "3,800",
+   "trmend_blce_qy": "420,000",
+   "trmend_blce_qota_rt": "4.20",
+   "trmend_blce_acntbk_amount": "5,000",
+   "incrs_dcrs_evl_lstmn": "1,200",
+   "recent_bsns_year_fnnr_sttus_tot_assets": "85,000",
+   "recent_bsns_year_fnnr_sttus_thstrm_ntpf": "3,200",
+   "stlm_dt": "2025-12-31"
+  },
+  {
+   "inv_prm": "바이오넥스트(주)",
+   "invstmnt_purps": "단순투자",
+   "frst_acqs_de": "2023.02.01",
+   "frst_acqs_amount": "2,000",
+   "trmend_blce_qy": "60,000",
+   "trmend_blce_qota_rt": "6.00",
+   "trmend_blce_acntbk_amount": "2,000",
+   "incrs_dcrs_evl_lstmn": "-",
+   "recent_bsns_year_fnnr_sttus_tot_assets": "4,000",
+   "recent_bsns_year_fnnr_sttus_thstrm_ntpf": "-2,500",
+   "stlm_dt": "2025-12-31"
+  },
+  {
+   "inv_prm": "가상반도체(주)",
+   "invstmnt_purps": "단순투자",
+   "frst_acqs_de": "2021.11.03",
+   "frst_acqs_amount": "1,500",
+   "trmend_blce_qy": "90,000",
+   "trmend_blce_qota_rt": "1.50",
+   "trmend_blce_acntbk_amount": "1,350",
+   "incrs_dcrs_evl_lstmn": "-150",
+   "recent_bsns_year_fnnr_sttus_tot_assets": "420,000",
+   "recent_bsns_year_fnnr_sttus_thstrm_ntpf": "12,000",
+   "stlm_dt": "2025-12-31"
+  },
+  {
+   "inv_prm": "스마트물류(주)",
+   "invstmnt_purps": "경영참여",
+   "frst_acqs_de": "2020.04.01",
+   "frst_acqs_amount": "12,000",
+   "trmend_blce_qy": "700,000",
+   "trmend_blce_qota_rt": "35.00",
+   "trmend_blce_acntbk_amount": "12,000",
+   "incrs_dcrs_evl_lstmn": "-",
+   "recent_bsns_year_fnnr_sttus_tot_assets": "48,000",
+   "recent_bsns_year_fnnr_sttus_thstrm_ntpf": "1,500",
+   "stlm_dt": "2025-12-31"
+  },
+  {
+   "inv_prm": "핀테크원(주)",
+   "invstmnt_purps": "단순투자",
+   "frst_acqs_de": "2020.08.15",
+   "frst_acqs_amount": "800",
+   "trmend_blce_qy": "30,000",
+   "trmend_blce_qota_rt": "3.00",
+   "trmend_blce_acntbk_amount": "800",
+   "incrs_dcrs_evl_lstmn": "-",
+   "recent_bsns_year_fnnr_sttus_tot_assets": "-",
+   "recent_bsns_year_fnnr_sttus_thstrm_ntpf": "-",
+   "stlm_dt": "2025-12-31"
+  },
+  {
+   "inv_prm": "로보틱스랩(주)",
+   "invstmnt_purps": "경영참여",
+   "frst_acqs_de": "2025.01.10",
+   "frst_acqs_amount": "4,000",
+   "trmend_blce_qy": "200,000",
+   "trmend_blce_qota_rt": "15.00",
+   "trmend_blce_acntbk_amount": "4,000",
+   "incrs_dcrs_evl_lstmn": "-",
+   "recent_bsns_year_fnnr_sttus_tot_assets": "15,000",
+   "recent_bsns_year_fnnr_sttus_thstrm_ntpf": "-900",
+   "stlm_dt": "2025-12-31"
+  },
+  {
+   "inv_prm": "퓨처모빌리티(주)",
+   "invstmnt_purps": "단순투자",
+   "frst_acqs_de": "2018.07.01",
+   "frst_acqs_amount": "1,000",
+   "trmend_blce_qy": "-",
+   "trmend_blce_qota_rt": "-",
+   "trmend_blce_acntbk_amount": "-",
+   "incrs_dcrs_evl_lstmn": "-",
+   "recent_bsns_year_fnnr_sttus_tot_assets": "-",
+   "recent_bsns_year_fnnr_sttus_thstrm_ntpf": "-",
+   "stlm_dt": "2025-12-31"
+  },
+  {
+   "inv_prm": "합 계",
+   "invstmnt_purps": "-",
+   "frst_acqs_de": "-",
+   "frst_acqs_amount": "28,100",
+   "trmend_blce_qy": "-",
+   "trmend_blce_qota_rt": "-",
+   "trmend_blce_acntbk_amount": "28,150",
+   "incrs_dcrs_evl_lstmn": "1,050",
+   "recent_bsns_year_fnnr_sttus_tot_assets": "-",
+   "recent_bsns_year_fnnr_sttus_thstrm_ntpf": "-",
+   "stlm_dt": "2025-12-31"
+  }
+ ]
+}

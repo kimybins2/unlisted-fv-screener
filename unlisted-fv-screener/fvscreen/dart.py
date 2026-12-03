@@ -1,0 +1,129 @@
+"""OpenDART API 클라이언트.
+
+사용하는 API
+- 고유번호(corpCode.xml): 회사명 → 8자리 고유번호, 상장 여부(종목코드)
+- 기업개황(company.json): 설립일
+- 타법인 출자현황(otrCprInvstmntSttus.json): 정기보고서의 출자 내역
+
+네트워크 호출과 응답 해석을 분리해, 해석 함수는 저장해 둔 응답으로 테스트할 수 있다.
+"""
+
+from __future__ import annotations
+
+import io
+import re
+import xml.etree.ElementTree as ET
+import zipfile
+from dataclasses import dataclass
+
+import requests
+
+BASE = "https://opendart.fss.or.kr/api"
+
+REPORT_CODES = {"사업보고서": "11011", "반기보고서": "11012", "1분기보고서": "11013", "3분기보고서": "11014"}
+
+STATUS_MESSAGES = {
+    "010": "등록되지 않은 API 키입니다.",
+    "011": "사용할 수 없는 API 키입니다.",
+    "012": "접근할 수 없는 IP입니다.",
+    "013": "조회된 데이터가 없습니다.",
+    "020": "API 요청 한도를 넘었습니다. 잠시 후 다시 시도하세요.",
+    "100": "요청 값이 올바르지 않습니다.",
+    "800": "OpenDART 시스템 점검 중입니다.",
+    "900": "OpenDART에서 알 수 없는 오류가 발생했습니다.",
+}
+
+
+class DartError(RuntimeError):
+    def __init__(self, status: str, message: str | None = None):
+        self.status = status
+        super().__init__(message or STATUS_MESSAGES.get(status, f"OpenDART 오류 (status {status})"))
+
+
+@dataclass(frozen=True)
+class Corp:
+    corp_code: str
+    corp_name: str
+    stock_code: str  # 비어 있으면 비상장
+
+    @property
+    def is_listed(self) -> bool:
+        return bool(self.stock_code.strip())
+
+
+# ---- 응답 해석 (순수 함수) -------------------------------------------------------
+
+def parse_corp_codes(zip_bytes: bytes) -> list[Corp]:
+    with zipfile.ZipFile(io.BytesIO(zip_bytes)) as z:
+        xml_bytes = z.read(z.namelist()[0])
+    root = ET.fromstring(xml_bytes)
+    return [
+        Corp(
+            corp_code=(el.findtext("corp_code") or "").strip(),
+            corp_name=(el.findtext("corp_name") or "").strip(),
+            stock_code=(el.findtext("stock_code") or "").strip(),
+        )
+        for el in root.iter("list")
+    ]
+
+
+def check_status(payload: dict) -> dict:
+    status = str(payload.get("status", ""))
+    if status != "000":
+        raise DartError(status, payload.get("message"))
+    return payload
+
+
+_CORP_SUFFIX = re.compile(r"\(주\)|㈜|주식회사|\(유\)|유한회사|\s|[.,·]")
+
+
+def normalize_name(name: str) -> str:
+    """'주식회사 가나다', '(주)가나다', '가나다㈜'를 같은 이름으로 본다."""
+    return _CORP_SUFFIX.sub("", name or "").lower()
+
+
+def search_corps(corps: list[Corp], query: str, listed_only: bool = True, limit: int = 20) -> list[Corp]:
+    q = normalize_name(query)
+    if not q:
+        return []
+    pool = [c for c in corps if c.is_listed] if listed_only else corps
+    exact = [c for c in pool if normalize_name(c.corp_name) == q]
+    partial = [c for c in pool if q in normalize_name(c.corp_name) and c not in exact]
+    return (exact + sorted(partial, key=lambda c: len(c.corp_name)))[:limit]
+
+
+def build_name_index(corps: list[Corp]) -> dict[str, list[Corp]]:
+    index: dict[str, list[Corp]] = {}
+    for c in corps:
+        index.setdefault(normalize_name(c.corp_name), []).append(c)
+    return index
+
+
+# ---- 네트워크 호출 -------------------------------------------------------------
+
+class DartClient:
+    def __init__(self, api_key: str, session: requests.Session | None = None, timeout: float = 20):
+        if not api_key:
+            raise ValueError("OpenDART API 키가 없습니다.")
+        self.api_key = api_key
+        self.session = session or requests.Session()
+        self.timeout = timeout
+
+    def _get(self, path: str, **params) -> requests.Response:
+        resp = self.session.get(f"{BASE}/{path}", params={"crtfc_key": self.api_key, **params}, timeout=self.timeout)
+        resp.raise_for_status()
+        return resp
+
+    def corp_codes(self) -> list[Corp]:
+        resp = self._get("corpCode.xml")
+        if not resp.content.startswith(b"PK"):  # 오류면 zip 대신 XML/JSON 메시지가 온다
+            m = re.search(rb"<status>(\d+)</status>", resp.content)
+            raise DartError(m.group(1).decode() if m else "900")
+        return parse_corp_codes(resp.content)
+
+    def company(self, corp_code: str) -> dict:
+        return check_status(self._get("company.json", corp_code=corp_code).json())
+
+    def other_corp_investments(self, corp_code: str, year: int, report_code: str = "11011") -> list[dict]:
+        payload = self._get("otrCprInvstmntSttus.json", corp_code=corp_code, bsns_year=str(year), reprt_code=report_code).json()
+        return check_status(payload).get("list", [])
