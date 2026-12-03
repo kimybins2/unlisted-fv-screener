@@ -15,8 +15,21 @@ import json
 from datetime import date
 from pathlib import Path
 
+import importlib
+
 import pandas as pd
 import streamlit as st
+
+import fvscreen.calibration
+import fvscreen.dart
+import fvscreen.guideline
+import fvscreen.report
+import fvscreen.screening
+
+# Streamlit Cloud는 GitHub에서 fvscreen 파일이 바뀌어도 메모리에 있는 예전 모듈을 계속 쓸 때가 있다.
+# 그러면 새 app.py가 새 함수를 못 찾아 ImportError가 나므로, 실행할 때마다 다시 읽는다(의존 순서대로).
+for _m in (fvscreen.guideline, fvscreen.calibration, fvscreen.screening, fvscreen.dart, fvscreen.report):
+    importlib.reload(_m)
 
 from fvscreen import guideline as g
 from fvscreen.calibration import Scenario, calibrate_return, fair_value, shares_at_exit
