@@ -21,6 +21,7 @@ def build_memo(
     unavailable_info: str = "",
     outlook: str = "",
     calibration: dict | None = None,
+    materiality_basis: str | None = None,
 ) -> str:
     inv = a.investment
     hits = [f"{no} {title}" for no, title, _ in g.SITUATIONS if situations.get(no)]
@@ -43,6 +44,7 @@ def build_memo(
         f"| 피투자회사 설립일 | {a.founded or '확인 불가'} |",
         f"| 피투자회사 자산총액(최근 사업연도) | {_eok(inv.investee_total_assets)} |",
         f"| 피투자회사 당기순손익(최근 사업연도) | {_eok(inv.investee_net_income)} |",
+        f"| 중요성 기준 산정 근거 | {materiality_basis or '적용 안 함'} |",
         "",
         "## 2. 원가 사용 기준 검토",
         "",
