@@ -211,3 +211,26 @@ def guess_unit(rows: list[dict]) -> str | None:
     if all(v % 1_000_000 == 0 for v in values) and values[len(values) // 2] >= 100_000_000:
         return "원"
     return None
+
+
+def parse_company_pastes(text: str) -> dict[str, str]:
+    """기업개황(company.json) 응답을 여러 개 이어 붙인 글에서 {고유번호: 설립일(YYYYMMDD)}을 뽑는다.
+
+    브라우저에서 링크를 하나씩 열고 복사한 내용을 한 칸에 계속 붙여 넣어도 되게, 글 속의 JSON 덩어리를 모두 찾는다.
+    """
+    import json
+
+    decoder = json.JSONDecoder()
+    found: dict[str, str] = {}
+    i = 0
+    text = text or ""
+    while (i := text.find("{", i)) >= 0:
+        try:
+            obj, end = decoder.raw_decode(text, i)
+        except json.JSONDecodeError:
+            i += 1
+            continue
+        if isinstance(obj, dict) and obj.get("status") == "000" and obj.get("corp_code") and obj.get("est_dt"):
+            found[str(obj["corp_code"])] = str(obj["est_dt"])
+        i = end
+    return found
