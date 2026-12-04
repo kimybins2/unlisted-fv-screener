@@ -35,7 +35,7 @@ from fvscreen import guideline as g
 from fvscreen.calibration import Scenario, calibrate_return, fair_value, shares_at_exit
 from fvscreen.dart import (
     REPORT_CODES, DartClient, DartError, build_name_index, build_url, normalize_name, parse_corp_codes,
-    guess_unit, parse_pasted, search_corps,
+    guess_unit, parse_company_pastes, parse_pasted, search_corps,
 )
 from fvscreen.report import build_memo
 from fvscreen.screening import EXCLUDED, Context, Mark, Status, assess_all, from_dart_row, parse_date
@@ -234,34 +234,53 @@ elif mode == MODE_PASTE:
     else:
         index = {}
 
-    # 설립일: 공시에 없으니 피투자회사별 확인 링크를 주고 직접 입력받는다.
-    with st.expander("③ (선택) 피투자회사 설립일 입력하기 — 입력하면 '설립 5년' 기준도 판정합니다"):
-        names = [str(r.get("inv_prm") or "").strip() for r in rows]
-        names = [n for n in names if n and n not in {"합계", "합 계", "계"} and normalize_name(n) not in listed_names]
+    # 설립일: 타법인출자현황에 없으므로, 기업개황 링크 결과를 붙여 넣거나 직접 입력받는다.
+    names = [str(r.get("inv_prm") or "").strip() for r in rows]
+    names = list(dict.fromkeys(n for n in names if n and n not in {"합계", "합 계", "계"} and normalize_name(n) not in listed_names))
+    codes = {n: index[normalize_name(n)][0].corp_code for n in names if len(index.get(normalize_name(n), [])) == 1}
+    store = st.session_state.setdefault("founded", {})  # {정규화 이름: date}
+
+    with st.expander(f"③ (선택) 피투자회사 설립일 넣기 — 지금 {sum(1 for n in names if normalize_name(n) in store)}/{len(names)}개 입력됨"):
+        st.markdown(
+            "**빠른 방법**: 아래 링크를 차례로 열고, 열린 화면을 복사(Ctrl+A → Ctrl+C)해서 아래 칸에 **계속 이어 붙인** 뒤 "
+            "**설립일 가져오기**를 누르세요. 여러 개를 한 번에 붙여도 됩니다."
+        )
+        if codes:
+            st.markdown(" · ".join(f"[{n}]({build_url('company.json', viewer_key, corp_code=c)})" for n, c in codes.items()))
+        else:
+            st.caption("DART에 등록된 피투자회사를 찾지 못했습니다(해외 법인이거나 회사 목록 파일이 없는 경우). 아래 표에 직접 입력하세요.")
+        with st.form("company_paste_form", clear_on_submit=True):
+            company_text = st.text_area("기업개황 결과 붙여넣기", height=100, placeholder='{"status":"000",...,"corp_code":"...","est_dt":"20150302",...}')
+            if st.form_submit_button("설립일 가져오기"):
+                got = parse_company_pastes(company_text)
+                by_code = {c: n for n, c in codes.items()}
+                matched = 0
+                for code, est in got.items():
+                    if code in by_code and parse_date(est):
+                        store[normalize_name(by_code[code])] = parse_date(est)
+                        matched += 1
+                st.session_state["founded_msg"] = f"설립일 {matched}개를 가져왔습니다." if matched else "가져온 설립일이 없습니다. 링크 결과 전체를 복사했는지 확인하세요."
+        if st.session_state.get("founded_msg"):
+            st.caption(st.session_state.pop("founded_msg"))
+
+        st.markdown("**직접 입력**: 링크가 없는 회사는 홈페이지 등에서 확인해 넣으세요. 입력하면 바로 반영됩니다.")
         table = pd.DataFrame({
             "피투자회사": names,
-            "설립일 확인 링크": [
-                build_url("company.json", viewer_key, corp_code=index[normalize_name(n)][0].corp_code)
-                if len(index.get(normalize_name(n), [])) == 1 else None
-                for n in names
-            ],
-            "설립일": [st.session_state.get("founded", {}).get(normalize_name(n)) for n in names],
+            "설립일": pd.to_datetime([store.get(normalize_name(n)) for n in names], errors="coerce"),
         })
-        st.caption("DART에 등록된 회사는 링크를 열면 `est_dt`(설립일)가 나옵니다. 링크가 없으면 회사 홈페이지 등에서 확인하세요.")
-        with st.form("founded_form"):
-            edited = st.data_editor(
-                table, hide_index=True, use_container_width=True, disabled=["피투자회사", "설립일 확인 링크"],
-                column_config={
-                    "설립일 확인 링크": st.column_config.LinkColumn(display_text="열기 ↗"),
-                    "설립일": st.column_config.DateColumn(format="YYYY-MM-DD"),
-                },
-            )
-            if st.form_submit_button("설립일 반영"):
-                st.session_state["founded"] = {
-                    normalize_name(r["피투자회사"]): parse_date(r["설립일"])
-                    for _, r in edited.iterrows() if pd.notna(r["설립일"]) and parse_date(r["설립일"])
-                }
-    founded.update(st.session_state.get("founded", {}))
+        edited = st.data_editor(
+            table, hide_index=True, use_container_width=True, disabled=["피투자회사"],
+            key=f"founded_editor_{paste_key}_{len(store)}",
+            column_config={"설립일": st.column_config.DateColumn(format="YYYY-MM-DD")},
+        )
+        for _, r in edited.iterrows():
+            key = normalize_name(r["피투자회사"])
+            d = parse_date(str(r["설립일"])) if pd.notna(r["설립일"]) else None
+            if d:
+                store[key] = d
+            else:
+                store.pop(key, None)
+    founded.update(store)
 
 else:  # MODE_AUTO
     try:
