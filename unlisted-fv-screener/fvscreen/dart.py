@@ -45,6 +45,7 @@ class Corp:
     corp_code: str
     corp_name: str
     stock_code: str  # 비어 있으면 비상장
+    corp_eng_name: str = ""
 
     @property
     def is_listed(self) -> bool:
@@ -64,6 +65,7 @@ def parse_corp_codes(data: bytes) -> list[Corp]:
             corp_code=(el.findtext("corp_code") or "").strip(),
             corp_name=(el.findtext("corp_name") or "").strip(),
             stock_code=(el.findtext("stock_code") or "").strip(),
+            corp_eng_name=(el.findtext("corp_eng_name") or "").strip(),
         )
         for el in root.iter("list")
     ]
@@ -111,13 +113,34 @@ def parse_pasted(text: str) -> list[dict]:
     return check_status(payload).get("list", [])
 
 
-def search_corps(corps: list[Corp], query: str, listed_only: bool = True, limit: int = 20) -> list[Corp]:
+# DART에 영문으로 등록된 회사를 한글 이름으로도 찾을 수 있게 한다. (예: DART 회사명은 'NAVER')
+ALIASES = {
+    "네이버": "naver", "엘지": "lg", "에스케이": "sk", "케이티": "kt", "씨제이": "cj", "지에스": "gs",
+    "에이치디": "hd", "엘에스": "ls", "케이씨씨": "kcc", "디비": "db", "비지에프": "bgf", "에이치엘": "hl",
+    "에스케이씨": "skc", "케이티앤지": "kt&g", "엔에이치": "nh", "케이비": "kb", "디엘": "dl",
+}
+
+
+def _query_variants(query: str) -> set[str]:
     q = normalize_name(query)
-    if not q:
+    variants = {q} if q else set()
+    for ko, en in sorted(ALIASES.items(), key=lambda kv: -len(kv[0])):  # 긴 별칭부터 바꿈
+        if ko in q:
+            variants.add(q.replace(ko, en))
+    return variants
+
+
+def search_corps(corps: list[Corp], query: str, listed_only: bool = True, limit: int = 20) -> list[Corp]:
+    variants = _query_variants(query)
+    if not variants:
         return []
     pool = [c for c in corps if c.is_listed] if listed_only else corps
-    exact = [c for c in pool if normalize_name(c.corp_name) == q]
-    partial = [c for c in pool if q in normalize_name(c.corp_name) and c not in exact]
+
+    def names(c: Corp) -> list[str]:
+        return [n for n in (normalize_name(c.corp_name), normalize_name(c.corp_eng_name)) if n]
+
+    exact = [c for c in pool if any(v == n for v in variants for n in names(c))]
+    partial = [c for c in pool if c not in exact and any(v in n for v in variants for n in names(c))]
     return (exact + sorted(partial, key=lambda c: len(c.corp_name)))[:limit]
 
 
@@ -164,3 +187,27 @@ class DartClient:
     def other_corp_investments(self, corp_code: str, year: int, report_code: str = "11011") -> list[dict]:
         payload = self._get("otrCprInvstmntSttus.json", corp_code=corp_code, bsns_year=str(year), reprt_code=report_code).json()
         return check_status(payload).get("list", [])
+
+
+_AMOUNT_KEYS = ("frst_acqs_amount", "bsis_blce_acntbk_amount", "trmend_blce_acntbk_amount",
+                "recent_bsns_year_fnnr_sttus_tot_assets", "recent_bsns_year_fnnr_sttus_thstrm_ntpf")
+
+
+def guess_unit(rows: list[dict]) -> str | None:
+    """금액이 원 단위로 공시됐는지 추정한다.
+
+    원 단위 공시는 보통 백만 원 단위로 반올림돼 '1,766,000,000'처럼 끝자리가 000,000이다.
+    금액이 모두 그렇게 끝나고 크기도 억 원대 이상이면 '원'으로 본다. 그 밖에는 판단하지 않는다.
+    """
+    values = []
+    for r in rows:
+        for k in _AMOUNT_KEYS:
+            s = str(r.get(k) or "").replace(",", "").strip().lstrip("-(△").rstrip(")")
+            if s.isdigit() and int(s) != 0:
+                values.append(int(s))
+    if len(values) < 3:
+        return None
+    values.sort()
+    if all(v % 1_000_000 == 0 for v in values) and values[len(values) // 2] >= 100_000_000:
+        return "원"
+    return None

@@ -175,6 +175,11 @@ def assess(inv: Investment, ctx: Context, normalize=lambda s: s) -> Assessment:
     if "경영" in inv.purpose:
         reasons.append(Reason(Mark.NOTE, f"출자목적이 '{inv.purpose}'입니다. 지분율이 20% 미만이어도 이사 선임권 등으로 유의적 영향력이 있는지 확인하세요."))
 
+    if inv.book_value_end == 0 and (inv.shares_end or 0) > 0:
+        reasons.append(Reason(Mark.NOTE, "기말 장부가액이 0입니다. 이미 전액 손상(공정가치 0)으로 처리한 것으로 보입니다."))
+    elif inv.shares_end == 0 and (inv.book_value_end or 0) > 0:
+        reasons.append(Reason(Mark.NOTE, "기말 수량은 0인데 장부가액이 있습니다. 주식이 아닌 출자금(조합·유한회사 지분 등)일 수 있습니다."))
+
     # 2. 가치변동 징후
     strong_sign = False
     ta, ni = inv.investee_total_assets, inv.investee_net_income
